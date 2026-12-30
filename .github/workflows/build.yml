@@ -1803,6 +1803,52 @@ jobs:
           retention-days: 7
           compression-level: 9
 
+      - name: 收集 Module.symvers
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$GITHUB_WORKSPACE/symvers"
+          echo "=== KERNEL_ROOT=$KERNEL_ROOT ==="
+          find "$KERNEL_ROOT/out" "$KERNEL_ROOT/bazel-bin" -maxdepth 8 -name Module.symvers -printf '%s\t%p\n' 2>/dev/null > "$GITHUB_WORKSPACE/symvers/found.txt"
+          echo "--- found ---"; cat "$GITHUB_WORKSPACE/symvers/found.txt"
+          N=0
+          while IFS=$'\t' read -r SZ P; do
+            [ -z "$P" ] && continue
+            N=$((N+1))
+            cp -f "$P" "$GITHUB_WORKSPACE/symvers/Module.symvers.$N"
+            if [ "$SZ" -gt "$(stat -c%s "$GITHUB_WORKSPACE/symvers/Module.symvers" 2>/dev/null || echo 0)" ]; then
+              cp -f "$P" "$GITHUB_WORKSPACE/symvers/Module.symvers"
+            fi
+          done < "$GITHUB_WORKSPACE/symvers/found.txt"
+          echo "copied=$N"
+          # 兜底：直接从源码树找 vmlinux 对应的 symvers
+          if [ "$N" = "0" ]; then
+            find "$KERNEL_ROOT" -maxdepth 10 -name Module.symvers -printf '%s\t%p\n' 2>/dev/null > "$GITHUB_WORKSPACE/symvers/found.txt"
+            cat "$GITHUB_WORKSPACE/symvers/found.txt"
+            while IFS=$'\t' read -r SZ P; do
+              [ -z "$P" ] && continue
+              N=$((N+1))
+              cp -f "$P" "$GITHUB_WORKSPACE/symvers/Module.symvers.$N"
+            done < "$GITHUB_WORKSPACE/symvers/found.txt"
+          fi
+          # 顺带把内核版本与 config 一起带上，便于核对 vermagic
+          if [ -f "$KERNEL_ROOT/common/Makefile" ]; then
+            head -5 "$KERNEL_ROOT/common/Makefile" > "$GITHUB_WORKSPACE/symvers/kernel_makefile_head.txt"
+          fi
+          ls -l "$GITHUB_WORKSPACE/symvers"
+          exit 0
+
+      - name: 上传 Module.symvers
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Module-symvers
+          path: symvers/
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 9
+
       - name: 准备 Boot 镜像
         run: |
           mkdir -p bootimgs
